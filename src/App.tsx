@@ -31,6 +31,12 @@ export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(true);
 
+  const [authenticated, setAuthenticated] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>({ type: 'dashboard' });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -138,32 +144,74 @@ export default function App() {
     [handleApiFailure]
   );
 
-  const checkConnection = useCallback(async () => {
-    setCheckingHealth(true);
-    try {
-      const status = await storageApi.checkHealth();
-      setHealth(status);
-      if (status.configured && status.schemaReady) {
-        await loadDashboard();
-      }
-    } catch (err) {
-      setHealth({
-        configured: true,
-        schemaReady: false,
-        error: 'CONNECTION_ERROR',
-        message: err instanceof Error ? err.message : 'Gagal menghubungi server backend.',
-      });
-    } finally {
-      setCheckingHealth(false);
+const checkConnection = useCallback(async () => {
+  setCheckingHealth(true);
+  setCheckingSession(true);
+
+  try {
+    const status = await storageApi.checkHealth();
+    setHealth(status);
+
+    if (status.configured && status.schemaReady) {
+      const session = await storageApi.checkSession();
+      setAuthenticated(session.authenticated);
+    } else {
+      setAuthenticated(false);
     }
-  }, [loadDashboard]);
+  } catch (err) {
+    setAuthenticated(false);
+    setHealth({
+      configured: true,
+      schemaReady: false,
+      error: 'CONNECTION_ERROR',
+      message: err instanceof Error ? err.message : 'Gagal menghubungi server backend.',
+    });
+  } finally {
+    setCheckingHealth(false);
+    setCheckingSession(false);
+  }
+}, []);
 
   useEffect(() => {
     void checkConnection();
   }, [checkConnection]);
 
-  useEffect(() => {
-    if (!health?.configured || !health?.schemaReady) return;
+  const handleLogin = async (event: React.FormEvent<HTMLFormElement>) => {
+  event.preventDefault();
+  setLoginError('');
+  setLoginLoading(true);
+
+  try {
+    await storageApi.login(loginPassword);
+    setAuthenticated(true);
+    setLoginPassword('');
+    addToast('success', 'Login berhasil', 'Selamat datang di EduCloud Storage.');
+    await loadDashboard();
+  } catch (err) {
+    setLoginError(
+      err instanceof Error ? err.message : 'Login gagal. Silakan coba lagi.'
+    );
+  } finally {
+    setLoginLoading(false);
+  }
+};
+
+const handleLogout = async () => {
+  try {
+    await storageApi.logout();
+    setAuthenticated(false);
+    setDashboardData(null);
+    setBuckets([]);
+    setBucketContents(null);
+    setActiveRoute({ type: 'dashboard' });
+    addToast('success', 'Logout berhasil', 'Anda telah keluar dari akun administrator.');
+  } catch (err) {
+    handleApiFailure(err, 'Gagal logout');
+  }
+};
+
+useEffect(() => {
+  if (!health?.configured || !health?.schemaReady || !authenticated) return;
     if (activeRoute.type === 'dashboard') {
       void loadDashboard();
     } else if (activeRoute.type === 'bucket') {
@@ -481,6 +529,71 @@ export default function App() {
     );
   }
 
+  if (checkingSession && health?.configured && health?.schemaReady) {
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="text-center">
+        <div className="w-8 h-8 border-2 border-slate-300 border-t-slate-900 rounded-full animate-spin mx-auto" />
+        <p className="mt-3 text-sm font-medium text-slate-600">
+          Memeriksa sesi administrator...
+        </p>
+      </div>
+    </div>
+  );
+}
+
+    if (health?.configured && health?.schemaReady && !checkingSession && !authenticated) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-8">
+          <div className="text-center mb-8">
+            <div className="w-14 h-14 bg-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
+              <span className="text-white text-2xl font-bold">E</span>
+            </div>
+            <h1 className="text-2xl font-bold text-slate-900">
+              EduCloud Storage
+            </h1>
+            <p className="text-sm text-slate-500 mt-2">
+              Silakan login sebagai administrator.
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-5">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-2">
+                Password Administrator
+              </label>
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Masukkan password admin"
+                required
+                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            {loginError && (
+              <p className="text-sm text-red-600">{loginError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginLoading}
+              className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold rounded-xl py-3 transition"
+            >
+              {loginLoading ? 'Memproses...' : 'Login'}
+            </button>
+          </form>
+
+          <p className="text-center text-xs text-slate-400 mt-6">
+            Sistem Informasi · EduCloud Storage
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
@@ -495,16 +608,28 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <TopBar
-          activeRoute={activeRoute}
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onNavigateDashboard={navigateToDashboard}
-          onNavigateFolder={navigateToBucket}
-          onSubmitSearch={(q) => navigateToSearch(q)}
-          onTriggerUpload={
-            activeRoute.type === 'bucket' ? () => fileInputRef.current?.click() : undefined
-          }
-        />
+        <div className="flex items-center gap-3 bg-white border-b border-slate-200 pr-4">
+  <div className="flex-1 min-w-0">
+    <TopBar
+      activeRoute={activeRoute}
+      onOpenMobileMenu={() => setMobileMenuOpen(true)}
+      onNavigateDashboard={navigateToDashboard}
+      onNavigateFolder={navigateToBucket}
+      onSubmitSearch={(q) => navigateToSearch(q)}
+      onTriggerUpload={
+        activeRoute.type === 'bucket' ? () => fileInputRef.current?.click() : undefined
+      }
+    />
+  </div>
+
+  <button
+    type="button"
+    onClick={() => void handleLogout()}
+    className="shrink-0 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 transition"
+  >
+    Logout
+  </button>
+</div>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
           {activeRoute.type === 'dashboard' && (

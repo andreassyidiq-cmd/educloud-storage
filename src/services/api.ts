@@ -21,6 +21,7 @@ export class ApiError extends Error {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
+    credentials: 'same-origin',
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(init?.headers ?? {}),
@@ -42,6 +43,23 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const storageApi = {
   checkHealth(): Promise<HealthStatus> {
     return requestJson<HealthStatus>('/api/health');
+  },
+
+  checkSession(): Promise<{ authenticated: boolean }> {
+    return requestJson('/api/auth/session');
+  },
+
+  login(password: string): Promise<{ ok: boolean }> {
+    return requestJson('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+
+  logout(): Promise<{ ok: boolean }> {
+    return requestJson('/api/auth/logout', {
+      method: 'POST',
+    });
   },
 
   getDashboard(): Promise<DashboardData> {

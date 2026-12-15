@@ -31,15 +31,71 @@ const upload = multer({
   },
 });
 
-function requireSupabase(_req: Request, res: Response, next: NextFunction): void {
+
+const SESSION_COOKIE = 'educloud_admin_session';
+const SESSION_DURATION = 8 * 60 * 60 * 1000;
+
+function getAdminSession(req: Request): boolean {
+  const secret = process.env.ADMIN_SESSION_SECRET;
+  if (!secret || secret.length < 32) return false;
+
+  const cookies = req.headers.cookie || '';
+  const match = cookies.match(
+    new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`)
+  );
+
+  if (!match) return false;
+
+  try {
+    const token = decodeURIComponent(match[1]);
+    const [payload, signature] = token.split('.');
+    if (!payload || !signature) return false;
+
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(payload)
+      .digest('base64url');
+
+    const actualBuffer = Buffer.from(signature);
+    const expectedBuffer = Buffer.from(expected);
+
+    if (
+      actualBuffer.length !== expectedBuffer.length ||
+      !crypto.timingSafeEqual(actualBuffer, expectedBuffer)
+    ) return false;
+
+    const session = JSON.parse(
+      Buffer.from(payload, 'base64url').toString('utf8')
+    );
+
+    return (
+      session.admin === true &&
+      typeof session.exp === 'number' &&
+      session.exp > Date.now()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function requireSupabase(req: Request, res: Response, next: NextFunction): void {
   if (!isSupabaseConfigured()) {
     res.status(503).json({
       error: 'SUPABASE_NOT_CONFIGURED',
       message:
-        'Variabel lingkungan SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY belum dikonfigurasi pada server.',
+        'Variabel lingkungan Supabase belum dikonfigurasi pada server.',
     });
     return;
   }
+
+  if (!getAdminSession(req)) {
+    res.status(401).json({
+      error: 'UNAUTHORIZED',
+      message: 'Silakan login sebagai administrator terlebih dahulu.',
+    });
+    return;
+  }
+
   next();
 }
 
@@ -60,6 +116,72 @@ function handleSupabaseError(res: Response, error: unknown, fallbackMessage: str
     message: errObj?.message || fallbackMessage,
   });
 }
+
+
+router.post('/auth/login', (req: Request, res: Response) => {
+  const password = process.env.ADMIN_PASSWORD;
+  const secret = process.env.ADMIN_SESSION_SECRET;
+
+  if (!password || !secret || secret.length < 32) {
+    res.status(503).json({
+      error: 'AUTH_NOT_CONFIGURED',
+      message: 'Konfigurasi administrator belum tersedia.',
+    });
+    return;
+  }
+
+  const suppliedPassword =
+    typeof req.body?.password === 'string' ? req.body.password : '';
+
+  const expectedHash = crypto.createHash('sha256').update(password).digest();
+  const suppliedHash = crypto.createHash('sha256').update(suppliedPassword).digest();
+
+  if (!crypto.timingSafeEqual(expectedHash, suppliedHash)) {
+    res.status(401).json({
+      error: 'INVALID_CREDENTIALS',
+      message: 'Password administrator tidak sesuai.',
+    });
+    return;
+  }
+
+  const payload = Buffer.from(
+    JSON.stringify({
+      admin: true,
+      exp: Date.now() + SESSION_DURATION,
+    })
+  ).toString('base64url');
+
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+
+  res.cookie(SESSION_COOKIE, `${payload}.${signature}`, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/api',
+    maxAge: SESSION_DURATION,
+  });
+
+  res.json({ ok: true });
+});
+
+router.post('/auth/logout', (_req: Request, res: Response) => {
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/api',
+  });
+
+  res.json({ ok: true });
+});
+
+router.get('/auth/session', (req: Request, res: Response) => {
+  res.json({ authenticated: getAdminSession(req) });
+});
+
 
 // Health check & status koneksi Supabase (tanpa membocorkan kredensial)
 router.get('/health', async (_req: Request, res: Response) => {
@@ -96,8 +218,7 @@ router.get('/health', async (_req: Request, res: Response) => {
       throw error;
     }
 
-    await syncBucketsWithSupabaseStorage(supabase);
-    res.json({
+        res.json({
       configured: true,
       schemaReady: true,
     });
