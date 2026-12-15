@@ -1,0 +1,6 @@
+{
+  "name": "EduCloud Storage",
+  "description": "Sistem manajemen penyimpanan dokumen akademik berbasis Cloud Computing menggunakan Supabase PostgreSQL dan Supabase Storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
