@@ -8,6 +8,11 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 
+// Redirect halaman utama ke frontend
+app.get('/', (_req, res) => {
+  res.redirect('/index.html');
+});
+
 // API routes
 app.use('/api', apiRouter);
 
