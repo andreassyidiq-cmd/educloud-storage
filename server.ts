@@ -1,7 +1,7 @@
 
 import 'dotenv/config';
 import express from 'express';
-import apiRouter from './server/routes.ts';
+import apiRouter from './server/routes.js';
 
 const app = express();
 

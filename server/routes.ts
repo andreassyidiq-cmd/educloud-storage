@@ -11,7 +11,7 @@ import {
   logActivity,
   removeStorageObjectsInBatches,
   syncBucketsWithSupabaseStorage,
-} from './supabase.ts';
+} from './supabase.js';
 import {
   escapeContentDispositionFilename,
   escapeSqlLike,
@@ -19,7 +19,7 @@ import {
   normalizeFolderPath,
   sanitizeFolderName,
   validateUploadedFile,
-} from './validators.ts';
+} from './validators.js';
 
 const router = express.Router();
 
